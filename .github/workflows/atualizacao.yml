@@ -1,0 +1,23 @@
+# Depois de lançar: prova que o Windows com a versão antiga recebe a nova sozinho.
+name: Atualização
+on:
+  workflow_dispatch:
+    inputs:
+      de: { description: "Etiqueta do lançamento com o .exe antigo", required: true }
+      para: { description: "Versão nova (ex.: 1.17.0)", required: true }
+permissions:
+  contents: read
+jobs:
+  provar:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env: { DE: "${{ inputs.de }}", PARA: "${{ inputs.para }}" }
+        run: |
+          gh release download $env:DE -p SimbaRemoto.exe -D antiga
+          python testes/atualiza_windows.py antiga/SimbaRemoto.exe $env:PARA

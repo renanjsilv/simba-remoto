@@ -1,0 +1,9 @@
+#!/bin/bash
+# Leva o programa daqui para o pacote do sistema (~/simba-os/pacotes/simba-remoto) e acerta a versão dele.
+set -euo pipefail
+cd "$(dirname "$0")/.."; P=${1:-$HOME/simba-os}/pacotes/simba-remoto; L=$P/raiz/usr/lib/simba-remoto
+v=$(sed -n 's/^VERSAO = "\([0-9.]*\)".*/\1/p' pc/simba_remoto/versao.py)
+rsync -a --delete --exclude __pycache__ pc/simba_remoto/ "$L/simba_remoto/"
+install -m755 linux/simba-remoto "$P/raiz/usr/bin/simba-remoto"; echo "$v" > "$L/versao"
+grep -q "^pkgver=$v$" "$P/PKGBUILD" || sed -i "s/^pkgver=.*/pkgver=$v/;s/^pkgrel=.*/pkgrel=1/" "$P/PKGBUILD"
+echo "simba-remoto $v no simba-os"

@@ -1,0 +1,43 @@
+#!/bin/bash
+# Lança a versão de pc/simba_remoto/versao.py: Windows, Linux e Android se atualizam a partir daí.
+# Antes: commit e push, windows/construir.sh e `flutter build apk --release`. Uso: ferramentas/lancar "novidade 1" ["novidade 2" …]
+# A chave que assina fica só neste computador: sem ela o GitHub sozinho não consegue atualizar ninguém.
+set -euo pipefail
+cd "$(dirname "$0")/.."; raiz=$PWD
+R=(-R renanjsilv/simba-remoto); CHAVE=${SIMBA_REMOTO_CHAVE:-$HOME/.local/share/simba-remoto-chave/privada.pem}
+[[ $# -gt 0 ]] || { echo "falta dizer o que mudou" >&2; exit 1; }
+v=$(sed -n 's/^VERSAO = "\([0-9.]*\)".*/\1/p' pc/simba_remoto/versao.py); c=$(git rev-parse HEAD)
+[[ -z $(git status --porcelain) ]] || { echo "há mudanças sem commit" >&2; exit 1; }
+[[ $(git ls-remote origin refs/heads/main | cut -f1) == "$c" ]] || { echo "falta o push" >&2; exit 1; }
+if gh release view "v$v" "${R[@]}" >/dev/null 2>&1; then echo "a $v já foi lançada" >&2; exit 1; fi
+apk=app/build/app/outputs/flutter-apk/app-release.apk; exe=windows/dist/SimbaRemoto.exe
+grep -q "^version: $v+" app/pubspec.yaml || { echo "a versão do app é outra" >&2; exit 1; }
+sdk=$(ls -d "$HOME"/sdk/android/build-tools/* | tail -1)
+[[ $("$sdk/aapt2" dump badging "$apk" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p") == "$v" ]] || { echo "o APK não é da $v" >&2; exit 1; }
+"$sdk/apksigner" verify "$apk"
+python3 - "$exe" "$v" <<'P' || { echo "o .exe não é da $v" >&2; exit 1; }
+import sys; sys.exit(("ProductVersion\0" + "\0").encode("utf-16-le") not in open(sys.argv[1], "rb").read() or sys.argv[2].encode("utf-16-le") not in open(sys.argv[1], "rb").read())
+P
+[[ $exe -nt pc/simba_remoto/versao.py && -z $(find pc/simba_remoto -name '*.py' -newer "$exe") ]] || { echo "o .exe é mais velho que o código" >&2; exit 1; }
+[[ -z $(find app/lib app/android/app/src -type f -newer "$apk") ]] || { echo "o APK é mais velho que o código" >&2; exit 1; }
+python3 testes/atualiza.py
+s=saida/$v; rm -rf "$s"; mkdir -p "$s"
+cp "$apk" "$s/Simba-Remoto.apk"; cp "$exe" "$s/SimbaRemoto.exe"
+python3 - "$s/simba-remoto-linux.zip" <<'P'
+# só o que está no git, sem restos de testes
+import subprocess, sys, zipfile
+a = subprocess.run(["git", "ls-files", "simba_remoto"], cwd="pc", capture_output=True, text=True, check=True).stdout.split()
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
+    for n in a: z.write("pc/" + n, n)
+P
+cd "$s"; h() { sha256sum "$1" | cut -d' ' -f1; }
+jq -nc --arg v "$v" --arg b "$(cat "$raiz/linux/base")" --arg w "$(h SimbaRemoto.exe)" --arg l "$(h simba-remoto-linux.zip)" --arg a "$(h Simba-Remoto.apk)" --argjson t "$(stat -c %s Simba-Remoto.apk)" \
+  '{versao:$v,novidades:$ARGS.positional,windows:{caminho:"v\($v)/SimbaRemoto.exe",sha256:$w},linux:{caminho:"v\($v)/simba-remoto-linux.zip",sha256:$l,base:$b},android:{caminho:"v\($v)/Simba-Remoto.apk",sha256:$a,tamanho:$t}}' --args "$@" > atualizacao.json
+pub=$(openssl pkey -in "$CHAVE" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+grep -q "$pub" "$raiz/pc/simba_remoto/atualizar.py" || { echo "a chave não é a do programa" >&2; exit 1; }
+openssl pkeyutl -sign -rawin -inkey "$CHAVE" -in atualizacao.json -out atualizacao.json.sig
+# Rascunho primeiro: ninguém vê a versão pela metade.
+gh release create "v$v" "${R[@]}" --target "$c" --draft --title "Simba Remoto $v" --notes "$(printf -- '- %s\n' "$@")" \
+  SimbaRemoto.exe Simba-Remoto.apk simba-remoto-linux.zip atualizacao.json atualizacao.json.sig
+gh release edit "v$v" "${R[@]}" --draft=false --latest
+echo "Simba Remoto $v lançado"
