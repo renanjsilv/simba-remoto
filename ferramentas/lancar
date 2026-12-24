@@ -14,9 +14,11 @@ apk=app/build/app/outputs/flutter-apk/app-release.apk; exe=windows/dist/SimbaRem
 grep -q "^version: $v+" app/pubspec.yaml || { echo "a versão do app é outra" >&2; exit 1; }
 sdk=$(ls -d "$HOME"/sdk/android/build-tools/* | tail -1)
 [[ $("$sdk/aapt2" dump badging "$apk" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p") == "$v" ]] || { echo "o APK não é da $v" >&2; exit 1; }
-"$sdk/apksigner" verify "$apk"
+"$sdk/apksigner" verify "$apk" 2>/dev/null
 python3 - "$exe" "$v" <<'P' || { echo "o .exe não é da $v" >&2; exit 1; }
-import sys; sys.exit(("ProductVersion\0" + "\0").encode("utf-16-le") not in open(sys.argv[1], "rb").read() or sys.argv[2].encode("utf-16-le") not in open(sys.argv[1], "rb").read())
+import re, sys
+m = re.search("ProductVersion".encode("utf-16-le") + rb"\0+((?:[0-9.]\0)+)", open(sys.argv[1], "rb").read())
+sys.exit(not m or m[1].decode("utf-16-le") != sys.argv[2])
 P
 [[ $exe -nt pc/simba_remoto/versao.py && -z $(find pc/simba_remoto -name '*.py' -newer "$exe") ]] || { echo "o .exe é mais velho que o código" >&2; exit 1; }
 [[ -z $(find app/lib app/android/app/src -type f -newer "$apk") ]] || { echo "o APK é mais velho que o código" >&2; exit 1; }
