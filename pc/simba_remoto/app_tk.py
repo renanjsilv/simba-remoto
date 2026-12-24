@@ -154,7 +154,8 @@ class App:
         self.versao_nova = None
         if sys.platform == "win32":
             from . import atualizar
-            atualizar.limpar_windows()
+            for ms in (15_000, 90_000):              # quem trouxe esta versão pode ainda estar fechando
+                self.root.after(ms, atualizar.limpar_windows)
             atualizar.vigiar(lambda x: self.eventos.put(("versao", x["versao"])))
         if self._instalavel(perguntar=True) and not codigo_inicial and not segundo_plano:
             self.root.after(1500, self._dialogo_instalar)

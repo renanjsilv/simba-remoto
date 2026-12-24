@@ -5,6 +5,7 @@ on:
     inputs:
       de: { description: "Etiqueta do lançamento com o .exe antigo", required: true }
       para: { description: "Versão nova (ex.: 1.17.0)", required: true }
+      ensaio: { description: "Usar o resumo e o .exe novo desta mesma etiqueta, sem lançar", type: boolean, default: false }
 permissions:
   contents: read
 jobs:
@@ -17,7 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
-        env: { DE: "${{ inputs.de }}", PARA: "${{ inputs.para }}" }
+        env: { DE: "${{ inputs.de }}", PARA: "${{ inputs.para }}", ENSAIO: "${{ inputs.ensaio }}" }
         run: |
           gh release download $env:DE -p SimbaRemoto.exe -D antiga
-          python testes/atualiza_windows.py antiga/SimbaRemoto.exe $env:PARA
+          $local = @(); if ($env:ENSAIO -eq 'true') { gh release download $env:DE -p 'atualizacao.json*' -p novo.exe -D ensaio; $local = @("$PWD/ensaio") }
+          python testes/atualiza_windows.py antiga/SimbaRemoto.exe $env:PARA @local

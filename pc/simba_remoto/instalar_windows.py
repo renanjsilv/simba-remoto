@@ -244,10 +244,22 @@ def instalar(todos=True, area_de_trabalho=True):
     return alvo
 
 
+def _abrir_exe(exe, *args):
+    """Abre outro .exe nosso, independente deste. O Windows passa adiante a pasta de bibliotecas do processo: sem
+    limpar, o outro usaria as nossas, em pasta temporária, e este ficaria preso sem conseguir apagá-la ao sair."""
+    k = ctypes.WinDLL("kernel32")
+    k.SetDllDirectoryW.argtypes = [W.LPCWSTR]
+    k.SetDllDirectoryW(None)
+    try:
+        amb = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+        subprocess.Popen([str(exe), *args], env=amb, cwd=str(Path(exe).parent), close_fds=True)
+    finally:
+        k.SetDllDirectoryW(getattr(sys, "_MEIPASS", None))
+
+
 def abrir_instalado(alvo):
     """Abre o programa instalado; ele espera este processo sair (só um Simba Remoto por vez)."""
-    amb = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
-    subprocess.Popen([str(alvo), f"--aguardar={os.getpid()}"], env=amb, cwd=str(alvo.parent), close_fds=True)
+    _abrir_exe(alvo, f"--aguardar={os.getpid()}")
 
 
 # ------------------------------------------------------------------ atualizar
@@ -258,9 +270,7 @@ def precisa_permissao():
 
 def aplicar_atualizacao(exe, *como):
     """Abre o .exe novo, já conferido, para ele tomar o lugar deste. Quem chama encerra o programa em seguida."""
-    amb = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
-    subprocess.Popen([str(exe), f"--atualizar={os.path.abspath(sys.executable)}", f"--aguardar={os.getpid()}", *como],
-                     env=amb, cwd=str(Path(exe).parent), close_fds=True)
+    _abrir_exe(exe, f"--atualizar={os.path.abspath(sys.executable)}", f"--aguardar={os.getpid()}", *como)
 
 
 def _tomar_o_lugar(alvo, args):
@@ -278,9 +288,7 @@ def _tomar_o_lugar(alvo, args):
     except OSError as e:
         log.warning("atualização: %s", e)                # a antiga continua lá e abre de novo
     if "--nao-abrir" not in args:
-        amb = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
-        subprocess.Popen([str(alvo), f"--aguardar={os.getpid()}", *(a for a in args if a == "--segundo-plano")],
-                         env=amb, cwd=str(alvo.parent), close_fds=True)
+        _abrir_exe(alvo, f"--aguardar={os.getpid()}", *(a for a in args if a == "--segundo-plano"))
 
 
 # ------------------------------------------------------------------ desinstalar
