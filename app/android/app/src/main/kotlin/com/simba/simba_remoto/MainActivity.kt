@@ -126,17 +126,24 @@ class MainActivity : FlutterActivity() {
                     }.start()
                 }
                 "abaInicial" -> { result.success(intent?.getStringExtra("aba")); intent?.removeExtra("aba") }
-                // o arquivo baixado vai para Download/Simba Remoto e abre
+                // tem de ser o cacheDir: é a única pasta que o FileProvider entrega (o temp do Dart é o code_cache)
+                "pastaBaixados" -> result.success(File(cacheDir, "baixados").path)
                 "abrirArquivo" -> {
                     val f = File(call.argument<String>("caminho") ?: "")
                     val tipo = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
-                    result.success(try {
+                    try {
                         startActivity(Intent(Intent.ACTION_VIEW)
                             .setDataAndType(FileProvider.getUriForFile(this, "$packageName.arquivos", f), tipo)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                        true
-                    } catch (x: Exception) { false })
+                        result.success(true)
+                    } catch (x: ActivityNotFoundException) {
+                        result.success(false)
+                    } catch (x: Exception) {
+                        android.util.Log.e("SimbaRemoto", "abrir arquivo", x)
+                        result.error("abrir", x.message, null)
+                    }
                 }
+                // o arquivo baixado vai para Download/Simba Remoto
                 "salvarBaixado" -> {
                     val f = File(call.argument<String>("caminho") ?: "")
                     Thread {

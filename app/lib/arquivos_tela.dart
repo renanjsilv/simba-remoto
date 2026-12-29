@@ -517,17 +517,24 @@ class _TelaPastaState extends State<TelaPasta> {
   }
 
   Future<void> _baixar(Item i, {required bool abrir}) async {
-    final cache = Directory('${Directory.systemTemp.path}/baixados');
     File? f;
     final ok = await comAndamento(context, abrir ? 'Abrindo ${i.nome}' : 'Copiando ${i.nome}', (andamento, parou) async {
+      final cache = Directory((await canalRede.invokeMethod<String>('pastaBaixados'))!);
       // só o último aberto fica no cache
       if (await cache.exists()) await cache.delete(recursive: true);
       f = await widget.rede.baixar(a, _de(i), cache, andamento, parou);
     });
     if (!ok || !mounted) return;
     if (abrir) {
-      if (await canalRede.invokeMethod<bool>('abrirArquivo', {'caminho': f!.path}) == true || !mounted) return;
-      _dizer(context, 'Nenhum aplicativo abre este arquivo. Use “Salvar no celular”.');
+      String? aviso;
+      try {
+        if (await canalRede.invokeMethod<bool>('abrirArquivo', {'caminho': f!.path}) != true) {
+          aviso = 'Nenhum aplicativo abre este arquivo. Use “Salvar no celular”.';
+        }
+      } on PlatformException {
+        aviso = 'Não foi possível abrir. Use “Salvar no celular”.';
+      }
+      if (aviso != null && mounted) _dizer(context, aviso);
     } else {
       final nome = await canalRede.invokeMethod<String>('salvarBaixado', {'caminho': f!.path});
       if (mounted) _dizer(context, nome != null ? 'Salvo em Download › Simba Remoto' : 'Não foi possível salvar');
