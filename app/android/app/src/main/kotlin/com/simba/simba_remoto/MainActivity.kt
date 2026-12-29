@@ -25,6 +25,12 @@ class MainActivity : FlutterActivity() {
     private var arquivosPendente: MethodChannel.Result? = null
     private var criarPendente: MethodChannel.Result? = null
 
+    override fun onResume() {
+        super.onResume()
+        ServicoArquivos.acertar(this)
+        PedidoArquivos.retomar(this)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "simba/segundo_plano")
@@ -87,6 +93,62 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // aba Arquivos: aparecer na rede, pastas, permissões e o que veio de "Compartilhar"
+        val canal = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "simba/rede")
+        canalRede = canal
+        canal.setMethodCallHandler { call, result ->
+            val e = RedeArquivos.Estado(this)
+            when (call.method) {
+                "estado" -> result.success(mapOf(
+                    "id" to RedeArquivos.id(), "ligado" to e.ligado, "acesso" to temAcesso(), "pastas" to e.escolhidas.toList(),
+                    "todas" to RedeArquivos.todas().keys.toList(),
+                    "liberados" to e.liberados().let { l -> l.keys().asSequence().map { k ->
+                        val d = l.getJSONObject(k)
+                        mapOf("id" to k, "nome" to d.optString("nome"), "so" to d.optString("so"), "gravar" to d.optBoolean("gravar"))
+                    }.toList() }))
+                "ligar" -> {
+                    val v = call.argument<Boolean>("v") == true
+                    if (v) pedirNotificacao()
+                    e.ligado = v
+                    ServicoArquivos.acertar(this)
+                    result.success(true)
+                }
+                "pastas" -> { e.escolhidas = (call.argument<List<String>>("v") ?: emptyList()).toSet(); result.success(true) }
+                "tirar" -> { e.tirar(call.argument<String>("id") ?: ""); result.success(true) }
+                "pedirAcesso" -> { pedirAcesso(); result.success(true) }
+                // copia os compartilhados para o cache e devolve a lista (uma vez só)
+                "compartilhados" -> {
+                    val uris = compartilhados
+                    compartilhados = emptyList()
+                    if (uris.isEmpty()) result.success(null) else Thread {
+                        val l = try { copiarEscolhidos(uris) } catch (x: Exception) { null }
+                        runOnUiThread { result.success(l) }
+                    }.start()
+                }
+                "abaInicial" -> { result.success(intent?.getStringExtra("aba")); intent?.removeExtra("aba") }
+                // o arquivo baixado vai para Download/Simba Remoto e abre
+                "abrirArquivo" -> {
+                    val f = File(call.argument<String>("caminho") ?: "")
+                    val tipo = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
+                    result.success(try {
+                        startActivity(Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(FileProvider.getUriForFile(this, "$packageName.arquivos", f), tipo)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        true
+                    } catch (x: Exception) { false })
+                }
+                "salvarBaixado" -> {
+                    val f = File(call.argument<String>("caminho") ?: "")
+                    Thread {
+                        val r = try { salvarEmDownloads(f) } catch (x: Exception) { null }
+                        f.delete()
+                        runOnUiThread { result.success(r) }
+                    }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
+        receberCompartilhado(intent)
         // área de transferência e arquivos trocados com o computador
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "simba/arquivos")
             .setMethodCallHandler { call, result ->
@@ -165,6 +227,74 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private var canalRede: MethodChannel? = null
+    private var compartilhados: List<Uri> = emptyList()
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receberCompartilhado(intent)
+        if (compartilhados.isNotEmpty() || intent.hasExtra("aba")) canalRede?.invokeMethod("chegou", null)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun receberCompartilhado(i: Intent?) {
+        // reaberto pelos recentes: o intent antigo não vale de novo
+        if (i == null || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val uris = when (i.action) {
+            Intent.ACTION_SEND -> listOfNotNull(i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: emptyList()
+            else -> return
+        }
+        // só content:// de outros apps: file:// ou o nosso próprio provedor fariam o app entregar arquivos internos
+        compartilhados = uris.filter { it.scheme == "content" && it.authority != "$packageName.arquivos" }
+        i.action = Intent.ACTION_MAIN
+    }
+
+    private fun temAcesso() = if (Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
+        else checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+    private fun pedirAcesso() {
+        if (Build.VERSION.SDK_INT < 30) {
+            requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
+            return
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (e: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+    }
+
+    /** Download/Simba Remoto sem precisar de permissão (MediaStore no Android 10+). Devolve o nome final. */
+    private fun salvarEmDownloads(f: File): String {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val tipo = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"
+            val v = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, f.name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, tipo)
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/Simba Remoto")
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+            try {
+                contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o, 256 * 1024) } }
+            } catch (e: Exception) {
+                contentResolver.delete(uri, null, null)
+                throw e
+            }
+            contentResolver.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        } else {
+            val d = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Simba Remoto")
+            d.mkdirs()
+            var alvo = File(d, f.name)
+            var n = 2
+            while (alvo.exists()) alvo = File(d, "${f.nameWithoutExtension} (${n++}).${f.extension}")
+            f.copyTo(alvo)
+        }
+        return f.name
     }
 
     /** Copia o que a pessoa escolheu para o cache (o envio lê de lá em pedaços). */

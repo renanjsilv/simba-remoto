@@ -96,3 +96,18 @@ funcionando).
 - Vídeo a 60 quadros por segundo. Cada pessoa conectada tem o próprio codificador e o próprio ritmo
   (`ritmo.py`): a rede ruim de uma não muda a imagem da outra. Trocar o bitrate no codificador da placa
   força um quadro completo, por isso ele muda pouco. As retransmissões têm teto (1/4 da banda).
+
+## Arquivos entre aparelhos da rede (desde 1.18.0)
+Separado do acesso à tela: só na rede local (IPs privados), porta **21120**.
+- **Achar (UDP, difusão):** `SRF1` + JSON `{id,n,s,p,v}` (nome, sistema, porta); `tchau:1` ao sair. `SRFQ` pergunta e a
+  resposta vem direto a quem perguntou. O endereço de 9 dígitos não aparece aqui.
+- **Identidade:** `id` = SHA-256 do certificado EC P-256 do aparelho, criado nele. Quem conecta (TLS) confere o certificado
+  com o `id` antes de mandar qualquer coisa. No primeiro contato, quem garante é a pessoa que aceita o pedido na outra tela.
+- **Permissão:** `POST /pedir {id,nome,so,ap,foto}` espera até 60 s e devolve `{ok,ficha,gravar,sempre}`. A ficha vai em
+  `Authorization: Bearer`; quem deu a permissão guarda só o SHA-256 dela. Sem "nunca mais perguntar", vale 12 h. Um pedido
+  por vez; depois de uma recusa, 20 s sem perguntar.
+- **Arquivos:** `GET /info`, `GET /lista?c=`, `GET|HEAD /arq?c=` (com `Range`), `PUT /arq?c=&n=&resta=`, `POST /pasta {c,n}`.
+  `c=~` é Downloads/Simba Remoto. Não existe apagar, renomear nem substituir (nome repetido vira "x (2)"). Itens ocultos não
+  aparecem, e caminho ou atalho que saia das pastas escolhidas é recusado.
+- **Linux:** serviço `simba-remoto-arquivos`, com WebDAV só de leitura em 127.0.0.1 montado pelo rclone para o Explorador.
+  **Windows:** Cloud Files API (`pasta_windows.py`). **Android:** serviço em primeiro plano (`RedeArquivos.kt`).

@@ -8,11 +8,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'arquivos_tela.dart';
 import 'atualizacao.dart';
 import 'conexao.dart';
 import 'conversa.dart';
 import 'conversa_tela.dart';
 import 'perfil.dart';
+import 'rede.dart';
 import 'teclado_pc.dart';
 import 'protocolo/sinal.dart';
 
@@ -46,9 +48,66 @@ class SimbaRemoto extends StatelessWidget {
         cardTheme: const CardThemeData(color: cinzaCartao, elevation: 0, margin: EdgeInsets.zero),
         useMaterial3: true,
       ),
-      home: const Inicio(),
+      home: const Casa(),
     );
   }
+}
+
+// ---------------------------------------------------------------- as duas abas
+class Casa extends StatefulWidget {
+  const Casa({super.key});
+  @override
+  State<Casa> createState() => _CasaState();
+}
+
+class _CasaState extends State<Casa> {
+  int _aba = 0;
+  final _rede = Rede();
+  final _arquivos = GlobalKey<TelaArquivosState>();
+
+  @override
+  void initState() {
+    super.initState();
+    canalRede.setMethodCallHandler((c) async {
+      if (c.method == 'chegou') await _chegou();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _chegou());
+  }
+
+  @override
+  void dispose() {
+    _rede.dispose();
+    super.dispose();
+  }
+
+  /// Aberto pela notificação ou por "Compartilhar" em outro app.
+  Future<void> _chegou() async {
+    try {
+      if (await canalRede.invokeMethod<String>('abaInicial') == 'arquivos' && mounted) setState(() => _aba = 1);
+      final l = await canalRede.invokeListMethod<Map>('compartilhados');
+      if (l == null || l.isEmpty || !mounted) return;
+      setState(() => _aba = 1);
+      await _arquivos.currentState?.compartilhar(l);
+    } on MissingPluginException catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: IndexedStack(index: _aba, children: [const Inicio(), TelaArquivos(key: _arquivos, rede: _rede)]),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _aba,
+          onDestinationSelected: (i) => setState(() => _aba = i),
+          backgroundColor: const Color(0xFF1C1D21),
+          indicatorColor: const Color(0xFF3A3D44),
+          destinations: const [
+            NavigationDestination(
+                icon: Icon(Icons.desktop_windows_outlined),
+                selectedIcon: Icon(Icons.desktop_windows_outlined, color: Colors.white),
+                label: 'Acessar'),
+            NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder, color: Colors.white), label: 'Arquivos'),
+          ],
+        ),
+      );
 }
 
 // ---------------------------------------------------------------- início

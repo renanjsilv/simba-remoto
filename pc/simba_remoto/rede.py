@@ -47,14 +47,17 @@ BLOCO = 256 * 1024
 PASTA = CONFIG / "arquivos"
 
 
+_trava_arq = threading.Lock()
+
+
 def _privado(arq, texto):
-    """Grava de uma vez (sem arquivo pela metade) e só para este usuário."""
-    arq.parent.mkdir(parents=True, exist_ok=True)
-    tmp = arq.with_name(arq.name + ".novo")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(texto)
-    os.replace(tmp, arq)
+    """Grava de uma vez só, legível apenas pelo dono (vários fios podem gravar o mesmo arquivo)."""
+    with _trava_arq:
+        arq.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = arq.with_name(arq.name + ".novo")
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            f.write(texto)
+        os.replace(tmp, arq)
 
 
 def identidade():
@@ -591,8 +594,9 @@ class Rede:
             self._mandar(ANUNCIO + json.dumps({"id": self.id, "tchau": 1}).encode())
         if self.montador:
             self.montador.soltar_tudo()
-        self.externo.server_close()
-        self.local.server_close()
+        for x in (self.externo, self.local):
+            x.shutdown()
+            x.server_close()
         self.sock.close()
 
     # ── achar os outros

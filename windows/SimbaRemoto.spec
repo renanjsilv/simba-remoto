@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_submodules
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('simba.png', '.'), ('simba.ico', '.')]
+datas = [('simba.png', '.'), ('simba.ico', '.'), ('SimbaEnviar.exe', '.')]
 binaries = []
 hiddenimports = ['mss']
 hiddenimports += collect_submodules('simba_remoto')
