@@ -49,12 +49,14 @@ def _notificar(titulo, texto, arquivo=None):
 def main():
     from . import atualizar
     from .__main__ import configurar_log
-    from .rede import MontagemRclone, Rede, publicar_local
+    from .rede import MontagemRclone, Rede, _ficha_local, publicar_aparelhos, publicar_local
     from .versao import VERSAO
     configurar_log()
 
     def avisar(tipo, d):
-        if tipo == "chegou":
+        if tipo == "aparelhos":
+            publicar_aparelhos(rede)
+        elif tipo == "chegou":
             _notificar(f"{d['nome']} enviou para você", os.path.basename(d["arquivo"]), d["arquivo"])
         elif tipo == "transferencia" and d["estado"] in ("pronto", "erro"):
             n = "1 arquivo" if d["n"] == 1 else f"{d['n']} arquivos"
@@ -68,6 +70,7 @@ def main():
     mont.rede = rede
     rede.iniciar()
     publicar_local(rede)
+    publicar_aparelhos(rede)
     atualizar.abriu_bem()
     fim = threading.Event()
     for s in (signal.SIGTERM, signal.SIGINT):
@@ -83,6 +86,8 @@ def main():
             log.info("versão nova instalada: reabrindo")
             break
     rede.parar()
+    for n in ("arquivos.json", "aparelhos.json"):
+        _ficha_local().with_name(n).unlink(missing_ok=True)
     time.sleep(0.1)
 
 

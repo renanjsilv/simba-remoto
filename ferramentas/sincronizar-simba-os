@@ -5,5 +5,7 @@ cd "$(dirname "$0")/.."; P=${1:-$HOME/simba-os}/pacotes/simba-remoto; L=$P/raiz/
 v=$(sed -n 's/^VERSAO = "\([0-9.]*\)".*/\1/p' pc/simba_remoto/versao.py)
 rsync -a --delete --exclude __pycache__ pc/simba_remoto/ "$L/simba_remoto/"
 install -m755 linux/simba-remoto "$P/raiz/usr/bin/simba-remoto"; echo "$v" > "$L/versao"
+U=$P/raiz/usr/lib/systemd/user; install -Dm644 linux/simba-remoto-arquivos.service "$U/simba-remoto-arquivos.service"
+mkdir -p "$U/graphical-session.target.wants"; ln -sfn ../simba-remoto-arquivos.service "$U/graphical-session.target.wants/simba-remoto-arquivos.service"
 grep -q "^pkgver=$v$" "$P/PKGBUILD" || sed -i "s/^pkgver=.*/pkgver=$v/;s/^pkgrel=.*/pkgrel=1/" "$P/PKGBUILD"
 echo "simba-remoto $v no simba-os"

@@ -857,7 +857,9 @@ class Rede:
                 if e.codigo != 401:
                     raise
                 self.pedir(aid)
-        return {"pasta": self.montador.montar(aid) if self.montador else ""}
+        pasta = self.montador.montar(aid) if self.montador else ""
+        self.avisar("aparelhos")
+        return {"pasta": pasta}
 
     # ── enviar
     def enviar(self, aid, arquivos, destino=""):
@@ -998,6 +1000,11 @@ def _ficha_local():
     return Path(base or PASTA) / "simba-remoto" / "arquivos.json" if base else PASTA / "local.json"
 
 
+def publicar_aparelhos(rede):
+    """Lista pronta para o explorador ler na hora e vigiar (sem perguntar nada ao serviço)."""
+    _privado(_ficha_local().with_name("aparelhos.json"), json.dumps(rede.resumo()["aparelhos"], ensure_ascii=False))
+
+
 def publicar_local(rede):
     _privado(_ficha_local(), json.dumps({"porta": rede.porta_local, "senha": rede.senha, "pid": os.getpid()}))
 
@@ -1063,8 +1070,8 @@ class MontagemRclone:
                    "RCLONE_WEBDAV_USER": "simba", "RCLONE_WEBDAV_PASS": oculta, "RCLONE_WEBDAV_VENDOR": "other",
                    "RCLONE_CONFIG": "/dev/null", "GOMEMLIMIT": "64MiB"}
             proc = subprocess.Popen(
-                ["rclone", "mount", ":webdav:", str(p), "--read-only", "--vfs-cache-mode", "off", "--dir-cache-time", "4s",
-                 "--attr-timeout", "2s", "--poll-interval", "0", "--retries", "1", "--low-level-retries", "2",
+                ["rclone", "mount", ":webdav:", str(p), "--read-only", "--vfs-cache-mode", "off", "--dir-cache-time", "1s",
+                 "--attr-timeout", "1s", "--poll-interval", "0", "--retries", "1", "--low-level-retries", "2",
                  "--timeout", "30s", "--contimeout", "5s", "--buffer-size", "4M", "--no-checksum", "--umask", "077",
                  "--log-level", "ERROR"], env=amb, stdin=subprocess.DEVNULL)
             for _ in range(100):
