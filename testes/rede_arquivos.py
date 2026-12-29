@@ -74,6 +74,7 @@ try:
     ctx = ssl._create_unverified_context(); import http.client
     def cru(met, cam, cab={}):
         c = http.client.HTTPSConnection("10.9.0.2", 21120, context=ctx, timeout=5); c.request(met, cam, headers=cab); return c.getresponse().status
+    l = api("lista", {"id": b["id"], "c": "/Documentos"}).get("itens"); ok("lista inteira para o explorador", l and {i["n"] for i in l} == set(os.listdir(P / "Documentos")), l)
     ok("sem ficha não entra", cru("GET", "/lista?c=/") == 401 and cru("GET", "/arq?c=/Documentos/x", {"Authorization": "Bearer x"}) == 401)
     ok("API local não sai pela rede", cru("GET", "/api/estado") in (401, 404) and cru("PROPFIND", "/dav/x") == 501)
     netb = ["ip", "netns", "exec", "b"]

@@ -109,5 +109,7 @@ Separado do acesso à tela: só na rede local (IPs privados), porta **21120**.
 - **Arquivos:** `GET /info`, `GET /lista?c=`, `GET|HEAD /arq?c=` (com `Range`), `PUT /arq?c=&n=&resta=`, `POST /pasta {c,n}`.
   `c=~` é Downloads/Simba Remoto. Não existe apagar, renomear nem substituir (nome repetido vira "x (2)"). Itens ocultos não
   aparecem, e caminho ou atalho que saia das pastas escolhidas é recusado.
+- **Prévias (desde 1.19.0, só o Android faz):** `GET /mini?c=&l=` devolve um JPEG de até `l` px (64–512) de foto, vídeo ou PDF.
+  Com `Connection: keep-alive` a conexão fica aberta 20 s para a próxima. 404 = aparelho antigo; 415 = não dá para fazer.
 - **Linux:** serviço `simba-remoto-arquivos`, com WebDAV só de leitura em 127.0.0.1 montado pelo rclone para o Explorador.
   **Windows:** Cloud Files API (`pasta_windows.py`). **Android:** serviço em primeiro plano (`RedeArquivos.kt`).

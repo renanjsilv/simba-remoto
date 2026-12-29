@@ -1,12 +1,24 @@
 package com.simba.simba_remoto
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.media.MediaScannerConnection
+import android.media.ThumbnailUtils
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.util.Base64
 import android.util.Log
 import android.webkit.MimeTypeMap
@@ -34,6 +46,7 @@ import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -45,6 +58,7 @@ import javax.net.ssl.SSLSocket
  */
 class RedeArquivos(private val ctx: Context, private val avisar: (String, File) -> Unit) {
     class Erro(val codigo: Int, motivo: String) : Exception(motivo)
+    private class Item(val nome: String, val pasta: Boolean, val tam: Long, val quando: Long)
     class Quem(val nome: String, val gravar: Boolean)
 
     private val estado = Estado(ctx)
@@ -84,7 +98,11 @@ class RedeArquivos(private val ctx: Context, private val avisar: (String, File) 
                         t.enabledProtocols = t.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
                         t.startHandshake()
                         t.soTimeout = 90000
-                        t.use { atender(it, ip.hostAddress ?: "") }
+                        t.use {
+                            val i = BufferedInputStream(it.inputStream, 64 * 1024)
+                            // as miniaturas vêm às dezenas: abrir uma conexão segura para cada uma custaria mais que a imagem
+                            while (atender(i, it.outputStream, ip.hostAddress ?: "")) t.soTimeout = 20000
+                        }
                     } catch (e: Exception) {
                         Log.d(ETIQUETA, "conexão: $e")
                     } finally {
@@ -154,9 +172,9 @@ class RedeArquivos(private val ctx: Context, private val avisar: (String, File) 
         return s.toString("UTF-8").trimEnd('\r')
     }
 
-    private fun atender(s: SSLSocket, ip: String) {
-        val i = BufferedInputStream(s.inputStream, 64 * 1024)
-        val o = s.outputStream
+    /** Atende um pedido; true = a conexão continua aberta para o próximo. */
+    private fun atender(i: InputStream, o: OutputStream, ip: String): Boolean {
+        var segue = false
         try {
             val p = linha(i).split(" ")
             if (p.size != 3) throw Erro(400, "pedido inválido")
@@ -172,7 +190,13 @@ class RedeArquivos(private val ctx: Context, private val avisar: (String, File) 
             p[1].substringAfter('?', "").split('&').filter { it.isNotEmpty() }.forEach {
                 q[it.substringBefore('=')] = URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
             }
-            responder(Pedido(p[0], p[1].substringBefore('?'), q, cab, i), o, ip)
+            val pedido = Pedido(p[0], p[1].substringBefore('?'), q, cab, i)
+            if (p[0] == "GET" && pedido.caminho == "/mini" && cab["connection"]?.lowercase() == "keep-alive") {
+                quem(pedido)
+                val b = miniatura(pedido)
+                o.write(("HTTP/1.1 200 x\r\nContent-Type: image/jpeg\r\nContent-Length: ${b.size}\r\nConnection: keep-alive\r\n\r\n").toByteArray() + b)
+                segue = true
+            } else responder(pedido, o, ip)
         } catch (e: Erro) {
             json(o, e.codigo, JSONObject().put("ok", false).put("motivo", e.message))
         } catch (e: IOException) {
@@ -182,6 +206,7 @@ class RedeArquivos(private val ctx: Context, private val avisar: (String, File) 
             json(o, 500, JSONObject().put("ok", false).put("motivo", "não deu certo"))
         }
         o.flush()
+        return segue
     }
 
     private fun json(o: OutputStream, codigo: Int, d: JSONObject) {
@@ -227,6 +252,59 @@ class RedeArquivos(private val ctx: Context, private val avisar: (String, File) 
             else -> throw Erro(404, "não encontrado")
         }
     }
+
+    /** Prévia pequena em JPEG de foto, vídeo ou PDF, sem mandar o arquivo inteiro. */
+    private fun miniatura(p: Pedido): ByteArray {
+        val f = resolver(estado.pastas(), p.q["c"] ?: "") ?: throw Erro(404, "não encontrado")
+        if (!f.isFile) throw Erro(404, "não encontrado")
+        val lado = (p.q["l"]?.toIntOrNull() ?: 256).coerceIn(64, 512)
+        val tipo = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: ""
+        val b = try {
+            when {
+                tipo == "application/pdf" -> pagina(f, lado)
+                !tipo.startsWith("image/") && !tipo.startsWith("video/") -> null
+                Build.VERSION.SDK_INT >= 29 -> daGaleria(f, lado) ?: android.util.Size(lado, lado).let {
+                    if (tipo.startsWith("image/")) ThumbnailUtils.createImageThumbnail(f, it, null) else ThumbnailUtils.createVideoThumbnail(f, it, null)
+                }
+                tipo.startsWith("image/") -> antiga(f, lado)
+                else -> @Suppress("DEPRECATION") ThumbnailUtils.createVideoThumbnail(f.path, MediaStore.Video.Thumbnails.MINI_KIND)
+            }
+        } catch (e: IOException) { null } catch (e: RuntimeException) { null } catch (e: OutOfMemoryError) { null } ?: throw Erro(415, "sem prévia")
+        val k = minOf(1f, lado.toFloat() / maxOf(b.width, b.height))
+        val m = if (k < 1f) Bitmap.createScaledBitmap(b, maxOf(1, (b.width * k).toInt()), maxOf(1, (b.height * k).toInt()), true) else b
+        return java.io.ByteArrayOutputStream().also { m.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
+    }
+
+    /** A prévia que o Android já guarda para a Galeria: quase sempre pronta. */
+    @androidx.annotation.RequiresApi(29)
+    private fun daGaleria(f: File, lado: Int): Bitmap? = try {
+        val base = MediaStore.Files.getContentUri("external")
+        @Suppress("DEPRECATION")
+        val id = ctx.contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID), MediaStore.MediaColumns.DATA + "=?", arrayOf(f.path), null)
+            ?.use { if (it.moveToFirst()) it.getLong(0) else null }
+        id?.let { ctx.contentResolver.loadThumbnail(android.content.ContentUris.withAppendedId(base, it), android.util.Size(lado, lado), null) }
+    } catch (e: IOException) { null } catch (e: RuntimeException) { null }
+
+    private fun antiga(f: File, lado: Int): Bitmap? {
+        val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, op)
+        op.inSampleSize = maxOf(1, Integer.highestOneBit(maxOf(1, maxOf(op.outWidth, op.outHeight) / lado)))
+        op.inJustDecodeBounds = false
+        val b = BitmapFactory.decodeFile(f.path, op) ?: return null
+        val graus = when (ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> return b }
+        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(graus) }, true)
+    }
+
+    private fun pagina(f: File, lado: Int): Bitmap =
+        PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
+            r.openPage(0).use { g ->
+                val k = lado.toFloat() / maxOf(g.width, g.height)
+                Bitmap.createBitmap(maxOf(1, (g.width * k).toInt()), maxOf(1, (g.height * k).toInt()), Bitmap.Config.ARGB_8888).also {
+                    it.eraseColor(Color.WHITE)
+                    g.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                }
+            }
+        }
 
     private fun mandarArquivo(p: Pedido, o: OutputStream) {
         val f = resolver(estado.pastas(), p.q["c"] ?: "") ?: throw Erro(404, "não encontrado")
@@ -319,11 +397,24 @@ class RedeArquivos(private val ctx: Context, private val avisar: (String, File) 
             return saida
         }
         if (!real.isDirectory) throw Erro(if (real.exists()) 400 else 404, "não encontrado")
-        (real.listFiles() ?: throw Erro(403, "o celular ainda não deu acesso aos arquivos"))
-            .filter { !it.name.startsWith(".") }.map { Triple(it, it.isDirectory, it.name.lowercase()) }
-            .sortedWith(compareBy({ !it.second }, { it.third })).forEach { (f, d, _) ->
-                saida.put(item(f.name, d, if (d) 0 else f.length(), f.lastModified()))
+        val nomes = (real.list() ?: throw Erro(403, "o celular ainda não deu acesso aos arquivos")).filter { !it.startsWith(".") }
+        // cada consulta ao armazenamento é lenta: uma só por arquivo (File faria três) e várias ao mesmo tempo
+        val feitos = arrayOfNulls<Item>(nomes.size)
+        val proximo = AtomicInteger(0)
+        val ler = Runnable {
+            while (true) {
+                val n = proximo.getAndIncrement()
+                if (n >= nomes.size) break
+                val s = try { Os.stat("${real.path}/${nomes[n]}") } catch (e: ErrnoException) { continue }
+                val d = OsConstants.S_ISDIR(s.st_mode)
+                feitos[n] = Item(nomes[n], d, if (d) 0 else s.st_size, s.st_mtime)
             }
+        }
+        val outros = List(minOf(5, nomes.size / 100)) { fios.submit(ler) }
+        ler.run()
+        outros.forEach { it.get() }
+        feitos.filterNotNull().map { it to it.nome.lowercase() }.sortedWith(compareBy({ !it.first.pasta }, { it.second }))
+            .forEach { (i, _) -> saida.put(item(i.nome, i.pasta, i.tam, i.quando * 1000)) }
         return saida
     }
 
